@@ -328,7 +328,7 @@ body.selecting .fab { display: none; }
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
-const APP_VER = '2026.12.11-6';
+const APP_VER = '2026.12.11-7';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -988,16 +988,29 @@ function parseSms(s) {
   }
   if (!amount) return null;
   const dm = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
-  if (!dm) return null;                                                 // 날짜·시간 없는 안내 문자 제외
-  let date = todayStr(), time = '', merchant = '';
-  {
+  const autoPay = /자동납부|자동이체|자동결제|정기결제/.test(s);
+  if (!dm && !autoPay) return null;                                     // 날짜·시간 없는 안내 문자 제외 (자동납부 승인은 허용)
+  let date = todayStr(), time = '', merchant = '', noDate = false;
+  if (dm) {
     const mm = Number(dm[1]), dd = Number(dm[2]);
     date = `${inferYear(mm)}-${pad(mm)}-${pad(dd)}`;
     time = `${pad(Number(dm[3]))}:${dm[4]}`;
     const lines = s.slice(dm.index + dm[0].length).split('\n').map(x => x.trim());
     merchant = lines[0] || lines.slice(1).find(Boolean) || '';
+  } else {
+    // 자동납부 문자: 날짜가 없으면 오늘 날짜, 가맹점은 금액 바로 윗줄(없으면 아랫줄)
+    const d2 = s.match(/(?:^|\s)(\d{1,2})\/(\d{1,2})(?=\s|$)/m);
+    if (d2) date = `${inferYear(Number(d2[1]))}-${pad(Number(d2[1]))}-${pad(Number(d2[2]))}`;
+    else noDate = true;
+    const lines = s.split('\n').map(x => x.trim()).filter(Boolean);
+    const ai = lines.findIndex(x => /[\d,]+\s*원/.test(x) && !/누적|잔액|잔여/.test(x));
+    const isHeader = x => /승인|\[Web발신\]|^알림$/.test(x);
+    merchant = lines.slice(0, ai).reverse().find(x => !isHeader(x))
+      || lines.slice(ai + 1).find(x => !isHeader(x) && !/누적|잔액|잔여/.test(x)) || '';
   }
-  merchant = merchant.replace(/(누적|잔액|잔여).*$/, '').trim();
+  merchant = merchant.replace(/(누적|잔액|잔여).*$/, '')
+    .replace(/-[\d*＊]{2,}(-[\d*＊]+)*\s*$/, '')   // 끝에 붙은 가려진 번호 (예: -**79-8179)
+    .trim();
   if (!merchant) {
     const ls = s.split('\n').map(x => x.trim()).filter(x => x && !/원|승인|누적|\d{1,2}\/\d{1,2}|[*＊]/.test(x));
     merchant = ls[ls.length - 1] || '';
@@ -1005,10 +1018,10 @@ function parseSms(s) {
   const cm = s.match(CARD_RE);
   const hm = s.match(/([가-힣][*＊][가-힣]{0,3})/);
   return {
-    cancel: /취소/.test(s), amount, date, time,
+    cancel: /취소/.test(s), amount, date, time, autoPay, noDate,
     merchant: merchant.slice(0, 40) || '카드 결제',
     card: cm ? (CARD_NAME[cm[1]] || cm[1]) : '',
-    holder: hm ? hm[1] : '',
+    holder: hm ? hm[1].replace(/님$/, '') : '',
     inst: (s.match(/(일시불|\d+\s*개월)/) || [])[1] || ''
   };
 }
@@ -1042,9 +1055,13 @@ function runSmsParse() {
   const ta = document.getElementById('smsText'); if (!ta) return;
   smsItems = buildSmsItems(splitMessages(ta.value)); drawSmsPreview();
 }
+// 중복 판단용 키. 시각이 없는 자동납부는 '같은 달·금액·가맹점'이면 같은 문자로 본다.
+function smsKeyOf(p) {
+  return p.time ? `${p.date} ${p.time}|${p.amount}|${p.merchant}` : `${p.date.slice(0, 7)} 자동납부|${p.amount}|${p.merchant}`;
+}
 function buildSmsItems(messages) {
   const items = messages.map(parseSms).filter(Boolean).map(p => ({
-    ...p, key: `${p.date} ${p.time}|${p.amount}|${p.merchant}`, cat: guessCat(p.merchant), on: true, note: ''
+    ...p, key: smsKeyOf(p), cat: guessCat(p.merchant), on: true, note: ''
   }));
   for (const it of items) {
     if (it.cancel) continue;
@@ -1083,8 +1100,9 @@ function drawSmsPreview() {
     ${smsItems.map((it, i) => `<div class="sms-item ${it.on ? '' : 'off'}">
       <input type="checkbox" data-sms-on="${i}" ${it.on ? 'checked' : ''} ${it.cancel && !it.target ? 'disabled' : ''} aria-label="${esc(it.merchant)} 선택">
       <div>
-        <div class="top"><span>${esc(it.merchant)}${it.cancel ? '<span class="badge cancel">취소</span>' : ''}${it.dup ? '<span class="badge">중복</span>' : ''}${it.fixedMatch ? '<span class="badge fix">고정비</span>' : ''}</span><span>${it.cancel ? '' : '−'}${won(it.amount)}</span></div>
-        <div class="meta">${[`${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8))} ${it.time}`, it.card && it.card + '카드', it.holder, it.inst].filter(Boolean).map(esc).join(' · ')}${it.note ? ` · <b>${esc(it.note)}</b>` : ''}</div>
+        <div class="top"><span>${esc(it.merchant)}${it.cancel ? '<span class="badge cancel">취소</span>' : ''}${it.dup ? '<span class="badge">중복</span>' : ''}${it.fixedMatch ? '<span class="badge fix">고정비</span>' : ''}${it.autoPay ? '<span class="badge">자동납부</span>' : ''}</span><span>${it.cancel ? '' : '−'}${won(it.amount)}</span></div>
+        <div class="meta">${[`${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8))} ${it.time}`, it.card && it.card + '카드', it.holder, it.inst].filter(Boolean).map(esc).join(' · ')}${it.note ? ` · <b>${esc(it.note)}</b>` : ''}${it.noDate ? ' · <b>문자에 날짜가 없어 오늘 날짜로 넣었어요</b>' : ''}</div>
+        ${it.noDate && !it.cancel ? `<input type="date" class="input" data-sms-date="${i}" value="${it.date}" style="margin-bottom:6px;padding:7px 10px;font-size:13px" aria-label="결제 날짜">` : ''}
         ${it.cancel || it.fixedMatch ? '' : `<select class="input" data-sms-cat="${i}" aria-label="카테고리">${S.cats.expense.map(c => `<option value="${esc(c.name)}" ${c.name === it.cat ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>`}
       </div></div>`).join('')}
     <button class="btn primary block" style="margin-top:12px" data-act="smsSave" ${sel.length ? '' : 'disabled'}>${label}</button>`;
@@ -1252,6 +1270,14 @@ document.addEventListener('input', e => {
 });
 let smsTimer;
 document.addEventListener('change', e => {
+  const sd = e.target.dataset.smsDate;
+  if (sd !== undefined && smsItems[sd] && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+    const it = smsItems[sd];
+    it.date = e.target.value; it.key = smsKeyOf(it);
+    it.dup = S.tx.some(t => t.smsKey === it.key);
+    if (it.dup) { it.on = false; it.note = '이미 입력된 내역'; } else if (it.note === '이미 입력된 내역') { it.on = true; it.note = ''; }
+    drawSmsPreview();
+  }
   const on = e.target.dataset.smsOn, cat = e.target.dataset.smsCat;
   if (on !== undefined && smsItems[on]) { smsItems[on].on = e.target.checked; drawSmsPreview(); }
   if (cat !== undefined && smsItems[cat]) {
