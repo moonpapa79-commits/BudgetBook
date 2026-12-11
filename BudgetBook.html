@@ -274,6 +274,19 @@ textarea.input { min-height: 110px; resize: vertical; font-size: 13px; line-heig
 .btn:disabled { opacity: .5; }
 .btn.outline { background: var(--surface); border: 1px solid var(--border); }
 
+/* Select & delete */
+.tx .sel { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--axis); flex: none; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 800; }
+.tx .sel.on { background: var(--accent); border-color: var(--accent); }
+.tx.disabled .body, .tx.disabled .amt { opacity: .45; }
+.tx.disabled .sel { opacity: .3; }
+.selbar { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 32; padding: 10px 16px; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+.selbar .inner { max-width: 488px; margin: 0 auto; display: flex; gap: 8px; }
+.selbar .btn { flex: 1; padding: 11px; }
+.btn.del { background: #d03b3b; color: #fff; }
+body.selecting .fab { display: none; }
+.toast.actionable { pointer-events: auto; display: flex; align-items: center; gap: 14px; }
+.toast-btn { border: 0; background: none; color: inherit; font-weight: 800; text-decoration: underline; padding: 4px 0; font-size: 14px; }
+
 .toast { position: fixed; left: 50%; bottom: calc(150px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(10px); background: var(--ink); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; z-index: 60; opacity: 0; transition: .2s; pointer-events: none; white-space: nowrap; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -315,7 +328,7 @@ textarea.input { min-height: 110px; resize: vertical; font-size: 13px; line-heig
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
-const APP_VER = '2026.12.11-5';
+const APP_VER = '2026.12.11-6';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -350,7 +363,7 @@ function save() {
   }
 }
 
-const ui = { tab: 'home', month: ymOf(new Date()), listFilter: 'all', listQuery: '', showTable: {} };
+const ui = { tab: 'home', month: ymOf(new Date()), listFilter: 'all', listQuery: '', showTable: {}, selMode: false, sel: new Set(), visible: [] };
 
 /* ---------- 유틸 ---------- */
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -421,6 +434,8 @@ function render() {
   document.getElementById('monthLabel').textContent = monthName(ui.month);
   document.getElementById('monthNav').style.visibility = ui.tab === 'settings' ? 'hidden' : 'visible';
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  if (ui.tab !== 'list') { ui.selMode = false; ui.sel.clear(); }
+  document.body.classList.toggle('selecting', ui.selMode);
   const fn = { home: renderHome, list: renderList, stats: renderStats, fixed: renderFixed, settings: renderSettings }[ui.tab];
   view.innerHTML = fn();
 }
@@ -536,17 +551,52 @@ function listResults() {
   });
   const groups = {};
   items.forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
+  // 선택 삭제: 지금 화면에 보이는(필터·검색·월 기준) 일반 내역만 선택 대상
+  ui.visible = items.filter(t => !t.fixed).map(t => t.id);
+  for (const id of [...ui.sel]) if (!ui.visible.includes(id)) ui.sel.delete(id);
   const inc = items.filter(t => t.type === 'income').reduce((a, b) => a + b.amount, 0);
   const exp = items.filter(t => t.type === 'expense').reduce((a, b) => a + b.amount, 0);
   return `
-  <div class="sub" style="display:flex;justify-content:space-between;padding:10px 4px 0"><span>${items.length}건</span><span>수입 <b style="color:var(--income-text)">${won(inc)}</b> · 지출 <b>${won(exp)}</b></span></div>
+  <div class="sub" style="display:flex;justify-content:space-between;padding:10px 4px 0"><span>${items.length}건${ui.visible.length || ui.selMode ? ` · <button class="link" data-act="selMode">${ui.selMode ? '선택 취소' : '선택 삭제'}</button>` : ''}</span><span>수입 <b style="color:var(--income-text)">${won(inc)}</b> · 지출 <b>${won(exp)}</b></span></div>
   ${items.length ? Object.keys(groups).map(d => {
     const g = groups[d];
     const de = g.filter(t => t.type === 'expense').reduce((a, b) => a + b.amount, 0);
     const di = g.filter(t => t.type === 'income').reduce((a, b) => a + b.amount, 0);
     return `<div class="day-head"><span>${Number(d.slice(8))}일 ${weekday(d)}요일</span><span>${di ? '+' + won(di) + ' ' : ''}${de ? '−' + won(de) : ''}</span></div>
-      <div class="card" style="padding:4px 14px;margin-bottom:4px">${g.map(t => txRow(t, false)).join('')}</div>`;
-  }).join('') : `<div class="card">${emptyState(q || ui.listFilter !== 'all' ? '조건에 맞는 내역이 없어요.' : '이번 달 내역이 아직 없어요.')}</div>`}`;
+      <div class="card" style="padding:4px 14px;margin-bottom:4px">${g.map(t => ui.selMode ? selRow(t) : txRow(t, false)).join('')}</div>`;
+  }).join('') : `<div class="card">${emptyState(q || ui.listFilter !== 'all' ? '조건에 맞는 내역이 없어요.' : '이번 달 내역이 아직 없어요.')}</div>`}${selBar()}`;
+}
+function selRow(t) {
+  const inc = t.type === 'income';
+  const amt = `<span class="amt ${inc ? 'inc' : ''}">${inc ? '+' : '−'}${won(t.amount)}</span>`;
+  if (t.fixed) {
+    return `<div class="tx disabled"><span class="sel"></span><span class="body"><span class="name">${esc(t.memo || t.cat)}<span class="badge">고정</span></span><span class="meta">고정비는 고정비 탭에서 삭제해요</span></span>${amt}</div>`;
+  }
+  const on = ui.sel.has(t.id);
+  const meta = [t.time, t.cat, t.card ? t.card + '카드' : t.method, t.holder].filter(Boolean).join(' · ');
+  return `<button class="tx" data-act="selToggle" data-id="${esc(t.id)}" aria-pressed="${on}"><span class="sel ${on ? 'on' : ''}">${on ? '✓' : ''}</span><span class="body"><span class="name">${esc(t.memo || t.cat)}</span><span class="meta">${esc(meta)}</span></span>${amt}</button>`;
+}
+function selBar() {
+  if (!ui.selMode) return '';
+  const n = ui.sel.size;
+  const all = ui.visible.length > 0 && ui.visible.every(id => ui.sel.has(id));
+  return `<div style="height:72px"></div><div class="selbar"><div class="inner">
+    <button class="btn" data-act="selAll">${all ? '전체 해제' : '전체 선택'}</button>
+    <button class="btn del" data-act="selDelete" ${n ? '' : 'disabled'}>${n ? n + '건 삭제' : '삭제할 내역 선택'}</button></div></div>`;
+}
+function refreshList() {
+  const el = document.getElementById('listResults');
+  if (el) el.innerHTML = listResults();
+}
+let lastDeleted = null;
+function deleteTxs(ids) {
+  const set = new Set(ids);
+  const removed = S.tx.filter(t => set.has(t.id));
+  if (!removed.length) return;
+  S.tx = S.tx.filter(t => !set.has(t.id));
+  lastDeleted = removed;
+  save(); render();
+  toast(`${removed.length}건 삭제했어요.`, { label: '되돌리기', act: 'undoDelete' });
 }
 
 /* ---------- 차트 ---------- */
@@ -1112,8 +1162,19 @@ document.addEventListener('click', e => {
     case 'closeSheet': closeSheet(); break;
     case 'saveTx': saveTx(); break;
     case 'saveFixed': saveFixed(); break;
-    case 'deleteTx':
-      if (confirm('이 내역을 삭제할까요?')) { S.tx = S.tx.filter(x => x.id !== form.id); save(); closeSheet(); render(); toast('삭제했어요.'); }
+    case 'deleteTx': { const tid = form.id; closeSheet(); deleteTxs([tid]); break; }
+    case 'selMode': ui.selMode = !ui.selMode; ui.sel.clear(); render(); break;
+    case 'selToggle': if (ui.sel.has(id)) ui.sel.delete(id); else ui.sel.add(id); refreshList(); break;
+    case 'selAll': {
+      const all = ui.visible.every(x => ui.sel.has(x));
+      ui.sel.clear(); if (!all) ui.visible.forEach(x => ui.sel.add(x));
+      refreshList(); break;
+    }
+    case 'selDelete':
+      if (ui.sel.size && confirm(`선택한 ${ui.sel.size}건을 삭제할까요?`)) { const ids = [...ui.sel]; ui.sel.clear(); ui.selMode = false; deleteTxs(ids); }
+      break;
+    case 'undoDelete':
+      if (lastDeleted) { S.tx.push(...lastDeleted); lastDeleted = null; save(); render(); toast('되돌렸어요.'); }
       break;
     case 'deleteFixed':
       if (confirm('이 고정 항목을 삭제할까요?\n지난 달 기록에서도 사라져요. 지난 기록을 남기려면 대신 "종료 월"을 설정하세요.')) {
@@ -1297,9 +1358,13 @@ function addSample() {
 
 /* ---------- 토스트 ---------- */
 let toastTimer;
-function toast(msg) {
-  const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+function toast(msg, action) {
+  const t = document.getElementById('toast');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button class="toast-btn" data-act="${action.act}">${esc(action.label)}</button>` : '');
+  t.classList.toggle('actionable', !!action);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show', 'actionable'), action ? 5000 : 1800);
 }
 
 /* 분류 규칙이 늘어났을 때, 문자로 들어와 '기타'로 남은 내역을 한 번 다시 분류 */
