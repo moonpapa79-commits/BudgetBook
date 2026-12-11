@@ -315,7 +315,7 @@ textarea.input { min-height: 110px; resize: vertical; font-size: 13px; line-heig
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
-const APP_VER = '2026.12.11-4';
+const APP_VER = '2026.12.11-5';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -772,7 +772,6 @@ function renderSettings() {
   </div>
   <div class="card"><h2>지출 카테고리</h2>${catBlock('expense')}</div>
   <div class="card"><h2>수입 카테고리</h2>${catBlock('income')}</div>
-  ${inboxCard()}
   <div class="card"><h2>데이터 <small>이 기기의 브라우저에 저장돼요</small></h2>
     <button class="set-row" data-act="export"><span><span class="t">백업 파일 내보내기</span><br><span class="d">${S.lastBackup ? '마지막 백업 ' + new Date(S.lastBackup).toLocaleDateString('ko-KR') : '아직 백업한 적 없음'} · 기기를 옮길 때도 사용</span></span>›</button>
     <button class="set-row" data-act="import"><span><span class="t">백업 파일 불러오기</span><br><span class="d">현재 데이터를 백업 내용으로 바꿔요</span></span>›</button>
@@ -1072,58 +1071,6 @@ function applySmsItems(items, auto) {
   return { added, removed, paid, lastDate };
 }
 
-/* ---------- 문자 자동 수신 (MacroDroid → 구글 시트 → 가계부) ---------- */
-let syncing = false, lastSyncTry = 0;
-async function syncInbox(manual) {
-  const ib = S.inbox;
-  if (!ib || !ib.url || !ib.token || syncing) return;
-  syncing = true; lastSyncTry = Date.now();
-  try {
-    const u = `${ib.url}?action=list&token=${encodeURIComponent(ib.token)}&since=${ib.since || 0}`;
-    const data = await fetch(u, { cache: 'no-store' }).then(r => r.json());
-    if (!data.ok) throw new Error(data.error === 'token' ? '연결 암호가 맞지 않아요.' : '구글 시트 응답에 문제가 있어요.');
-    const rows = data.items || [];
-    const r = applySmsItems(buildSmsItems(rows.map(x => String(x.text || ''))), true);
-    ib.since = Math.max(ib.since || 0, ...rows.map(x => Number(x.t) || 0));
-    ib.last = Date.now(); ib.lastCount = rows.length; ib.error = '';
-    save(); render();
-    const msg = smsResultText(r);
-    if (msg) toast('📩 문자 ' + msg);
-    else if (manual) toast('새 카드 문자가 없어요.');
-  } catch (err) {
-    const msg = err && err.message && !/fetch|JSON|network/i.test(err.message) ? err.message : '구글 시트에 연결하지 못했어요.';
-    ib.error = msg; save();
-    if (manual) { render(); toast(msg); }
-  } finally { syncing = false; }
-}
-function inboxCard() {
-  const ib = S.inbox || {};
-  if (!(ib.url && ib.token)) {
-    return `<div class="card"><h2>문자 자동 수신 <small>⚪ 미설정</small></h2>
-      <p class="sub" style="margin:0 0 10px">MacroDroid와 구글 시트를 연결하면 카드 문자가 올 때마다 모아두었다가, 가계부를 열 때 자동으로 저장해요. 광고·승인거절 문자는 저장하지 않아요.</p>
-      <button class="btn block" data-act="inboxSetup">연결 설정</button></div>`;
-  }
-  return `<div class="card"><h2>문자 자동 수신 <small>${ib.error ? '🔴 연결 오류' : '🟢 연결됨'}</small></h2>
-    <p class="sub" style="margin:0 0 10px">${ib.error ? esc(ib.error) + '<br>' : ''}마지막 확인: ${ib.last ? new Date(ib.last).toLocaleString('ko-KR') : '아직 없음'}${ib.lastCount ? ` · 새 문자 ${ib.lastCount}건` : ''}</p>
-    <div class="row-btns"><button class="btn primary" data-act="inboxSync">지금 가져오기</button><button class="btn" data-act="inboxSetup">설정</button></div></div>`;
-}
-function openInbox() {
-  const ib = S.inbox || {};
-  form = { kind: 'inbox' };
-  openSheet(`<h3>문자 자동 수신 설정<button class="icon-btn" data-act="closeSheet" aria-label="닫기">✕</button></h3>
-    <div class="field"><label for="ibUrl">구글 Apps Script 웹 앱 주소</label><input id="ibUrl" class="input" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(ib.url || '')}"></div>
-    <div class="field"><label for="ibToken">연결 암호</label><input id="ibToken" class="input" autocomplete="off" value="${esc(ib.token || '')}"></div>
-    <div class="row-btns">${ib.url ? '<button class="btn danger" data-act="inboxOff">연결 해제</button>' : ''}<button class="btn primary" data-act="inboxSave">저장하고 연결 확인</button></div>`);
-}
-function setInbox(url, token) {
-  url = String(url || '').trim(); token = String(token || '').trim();
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) { toast('주소는 https://script.google.com/macros/s/…/exec 형식이어야 해요.'); return false; }
-  if (!token) { toast('연결 암호를 입력해 주세요.'); return false; }
-  const same = S.inbox && S.inbox.url === url;
-  S.inbox = Object.assign({}, same ? S.inbox : {}, { url, token, error: '' });
-  save(); return true;
-}
-
 /* ---------- 이벤트 ---------- */
 function rerenderForm() {
   // 입력값을 유지하면서 폼 다시 그리기
@@ -1189,14 +1136,6 @@ document.addEventListener('click', e => {
         const ta = document.getElementById('smsText'); if (!ta) return;
         ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t; runSmsParse();
       }).catch(() => toast('입력칸을 길게 눌러 붙여넣어 주세요.'));
-      break;
-    case 'inboxSetup': openInbox(); break;
-    case 'inboxSync': syncInbox(true); break;
-    case 'inboxSave':
-      if (setInbox(document.getElementById('ibUrl').value, document.getElementById('ibToken').value)) { closeSheet(); render(); syncInbox(true); }
-      break;
-    case 'inboxOff':
-      if (confirm('문자 자동 수신 연결을 해제할까요?\n이미 저장된 내역은 그대로 남아요.')) { delete S.inbox; save(); closeSheet(); render(); }
       break;
     case 'hardReload':
       // 가계부 기록(localStorage)은 그대로 두고, 저장된 앱 파일만 비운 뒤 다시 받는다
@@ -1378,22 +1317,15 @@ render();
 /* 공유하기(안드로이드)·링크로 넘어온 문자 */
 const params = new URLSearchParams(location.search);
 const shared = [params.get('title'), params.get('text'), params.get('sms')].filter(Boolean).join('\n').trim();
-// 휴대폰에서 연결 링크(?inbox=…&key=…)를 열면 자동 수신 설정을 저장
-if (params.get('inbox') && params.get('key')) {
-  history.replaceState(null, '', location.pathname);
-  if (setInbox(params.get('inbox'), params.get('key'))) { render(); toast('문자 자동 수신이 연결됐어요.'); }
-}
+// 예전 자동 수신 연결 링크로 열었으면 주소에서 연결 정보를 지운다 (저장하지 않음)
+if (params.has('inbox') || params.has('key')) history.replaceState(null, '', location.pathname);
+// 자동 수신 기능을 없앴으므로, 예전에 저장된 연결 정보가 있으면 삭제
+if (S.inbox) { delete S.inbox; save(); }
 if (params.has('v') && !shared) history.replaceState(null, '', location.pathname);
 if (shared) {
   history.replaceState(null, '', location.pathname);
   setTimeout(() => openSms(shared), 60);
 }
-
-/* 앱을 열 때와 다시 화면에 돌아올 때 새 카드 문자를 가져온다 */
-syncInbox(false);
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Date.now() - lastSyncTry > 20000) syncInbox(false);
-});
 
 /* 브라우저가 데이터를 임의로 지우지 않도록 요청 */
 if (navigator.storage && navigator.storage.persist) {
