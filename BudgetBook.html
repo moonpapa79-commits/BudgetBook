@@ -328,7 +328,7 @@ body.selecting .fab { display: none; }
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
-const APP_VER = '2026.12.11-7';
+const APP_VER = '2026.12.11-8';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -557,7 +557,7 @@ function listResults() {
   const inc = items.filter(t => t.type === 'income').reduce((a, b) => a + b.amount, 0);
   const exp = items.filter(t => t.type === 'expense').reduce((a, b) => a + b.amount, 0);
   return `
-  <div class="sub" style="display:flex;justify-content:space-between;padding:10px 4px 0"><span>${items.length}건${ui.visible.length || ui.selMode ? ` · <button class="link" data-act="selMode">${ui.selMode ? '선택 취소' : '선택 삭제'}</button>` : ''}</span><span>수입 <b style="color:var(--income-text)">${won(inc)}</b> · 지출 <b>${won(exp)}</b></span></div>
+  <div class="sub" style="display:flex;justify-content:space-between;padding:10px 4px 0"><span>${items.length}건${ui.visible.length || ui.selMode ? ` · <button class="link" data-act="selMode">${ui.selMode ? '선택 취소' : '여러 개 선택'}</button>` : ''}</span><span>수입 <b style="color:var(--income-text)">${won(inc)}</b> · 지출 <b>${won(exp)}</b></span></div>
   ${items.length ? Object.keys(groups).map(d => {
     const g = groups[d];
     const de = g.filter(t => t.type === 'expense').reduce((a, b) => a + b.amount, 0);
@@ -582,12 +582,42 @@ function selBar() {
   const all = ui.visible.length > 0 && ui.visible.every(id => ui.sel.has(id));
   return `<div style="height:72px"></div><div class="selbar"><div class="inner">
     <button class="btn" data-act="selAll">${all ? '전체 해제' : '전체 선택'}</button>
-    <button class="btn del" data-act="selDelete" ${n ? '' : 'disabled'}>${n ? n + '건 삭제' : '삭제할 내역 선택'}</button></div></div>`;
+    <button class="btn" data-act="selToFixed" ${n ? '' : 'disabled'}>📌 고정비로</button>
+    <button class="btn del" data-act="selDelete" ${n ? '' : 'disabled'}>${n ? n + '건 삭제' : '삭제'}</button></div></div>`;
 }
 function refreshList() {
   const el = document.getElementById('listResults');
   if (el) el.innerHTML = listResults();
 }
+// 일반 내역을 매월 반복되는 고정 항목으로 바꾼다.
+// 원래 내역은 고정 항목이 대신하므로 지우고, 그 달은 '납부 완료'로 표시해 이중 집계를 막는다.
+let lastConvert = null;
+function convertToFixed(list) {
+  const created = [];
+  list.forEach(t => {
+    const ym = t.date.slice(0, 7);
+    const f = { id: uid(), type: t.type, name: t.memo || t.cat, amount: t.amount, cat: t.cat, day: Number(t.date.slice(8)), method: t.method || '', start: ym, end: null };
+    S.fixed.push(f);
+    (S.paid[ym] = S.paid[ym] || {})[f.id] = true;
+    created.push(f.id);
+  });
+  const ids = new Set(list.map(t => t.id));
+  const removed = S.tx.filter(t => ids.has(t.id));
+  S.tx = S.tx.filter(t => !ids.has(t.id));
+  lastConvert = { removed, created };
+  save(); render();
+  toast(`${list.length}건을 고정 항목으로 전환했어요.`, { label: '되돌리기', act: 'undoConvert' });
+}
+function undoConvert() {
+  if (!lastConvert) return;
+  const ids = new Set(lastConvert.created);
+  S.fixed = S.fixed.filter(f => !ids.has(f.id));
+  Object.values(S.paid).forEach(m => ids.forEach(id => delete m[id]));
+  S.tx.push(...lastConvert.removed);
+  lastConvert = null;
+  save(); render(); toast('되돌렸어요.');
+}
+
 let lastDeleted = null;
 function deleteTxs(ids) {
   const set = new Set(ids);
@@ -873,7 +903,7 @@ function drawTx(amount, date, memo, repeat = false) {
     <div class="two"><div class="field"><label for="fDate">날짜</label><input id="fDate" class="input" type="date" value="${date}"></div>
       <div class="field"><label for="fMemo">메모</label><input id="fMemo" class="input" maxlength="40" placeholder="예: 점심" value="${esc(memo)}"></div></div>
     <div class="field"><label>결제수단</label>${methodSeg(f.method)}</div>
-    ${f.id ? '' : `<div class="field"><label class="switch-row" style="margin:0"><span><span class="t">매월 반복 (고정비로 등록)</span><br><span class="d">선택한 날짜의 '일'에 매달 자동 반영돼요</span></span><span class="switch"><input type="checkbox" id="fRepeat" ${repeat ? 'checked' : ''}><i></i></span></label></div>`}
+    ${f.id ? `<button class="btn outline block" style="margin-bottom:12px" data-act="toFixed">📌 ${f.type === 'income' ? '고정 수입' : '고정비'}로 전환 (매월 반복)</button>` : `<div class="field"><label class="switch-row" style="margin:0"><span><span class="t">매월 반복 (고정비로 등록)</span><br><span class="d">선택한 날짜의 '일'에 매달 자동 반영돼요</span></span><span class="switch"><input type="checkbox" id="fRepeat" ${repeat ? 'checked' : ''}><i></i></span></label></div>`}
     <div class="row-btns">${f.id ? '<button class="btn danger" data-act="deleteTx">삭제</button>' : ''}<button class="btn primary" data-act="saveTx">저장</button></div>
   `);
 }
@@ -1188,6 +1218,26 @@ document.addEventListener('click', e => {
       ui.sel.clear(); if (!all) ui.visible.forEach(x => ui.sel.add(x));
       refreshList(); break;
     }
+    case 'toFixed': {
+      const v = readTxForm();
+      if (!v.amount) return toast('금액을 입력해 주세요.');
+      if (!form.cat) return toast('카테고리를 선택해 주세요.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return toast('날짜를 확인해 주세요.');
+      const orig = S.tx.find(x => x.id === form.id); if (!orig) break;
+      const t = { ...orig, type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method };
+      const label = form.type === 'income' ? '고정 수입' : '고정비';
+      const same = S.fixed.find(f => f.type === t.type && f.amount === t.amount && f.name === (t.memo || t.cat) && fixedActive(f, t.date.slice(0, 7)));
+      if (!confirm(`'${t.memo || t.cat}' ${won(t.amount)}을(를) 매월 ${Number(t.date.slice(8))}일 ${label}로 전환할까요?\n\n· 이 내역은 ${label} 항목으로 바뀌어요\n· ${Number(t.date.slice(5, 7))}월은 납부 완료로 표시돼요\n· 다음 달부터 매달 자동으로 들어가요${same ? '\n\n⚠️ 같은 이름·금액의 고정 항목이 이미 있어요.' : ''}`)) break;
+      closeSheet(); convertToFixed([t]); break;
+    }
+    case 'selToFixed': {
+      const list = S.tx.filter(t => ui.sel.has(t.id));
+      if (list.length && confirm(`선택한 ${list.length}건을 매월 반복되는 고정 항목으로 전환할까요?\n\n· 각 내역의 날짜(일)가 매월 결제일이 돼요\n· 해당 월은 납부 완료로 표시돼요`)) {
+        ui.sel.clear(); ui.selMode = false; convertToFixed(list);
+      }
+      break;
+    }
+    case 'undoConvert': undoConvert(); break;
     case 'selDelete':
       if (ui.sel.size && confirm(`선택한 ${ui.sel.size}건을 삭제할까요?`)) { const ids = [...ui.sel]; ui.sel.clear(); ui.selMode = false; deleteTxs(ids); }
       break;
