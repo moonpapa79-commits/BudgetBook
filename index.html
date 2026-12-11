@@ -248,6 +248,8 @@ table.data th { color: var(--muted); font-weight: 600; }
 .fixed-item + .fixed-item { border-top: 1px solid var(--border); }
 .check { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--axis); background: none; display: grid; place-items: center; flex: none; color: #fff; font-size: 14px; font-weight: 800; padding: 0; }
 .check.on { background: var(--s3); border-color: var(--s3); }
+.fixed-acts { display: flex; gap: 2px; flex: none; }
+.icon-btn.sm { width: 34px; height: 34px; font-size: 15px; }
 .fixed-item .body { flex: 1; min-width: 0; border: 0; background: none; text-align: left; padding: 0; }
 
 /* Settings */
@@ -328,7 +330,7 @@ body.selecting .fab { display: none; }
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
-const APP_VER = '2026.12.11-8';
+const APP_VER = '2026.12.11-9';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -403,7 +405,7 @@ function monthEntries(ym) {
     if (!fixedActive(f, ym)) continue;
     list.push({
       id: 'F:' + f.id, fixedId: f.id, fixed: true, type: f.type, amount: f.amount, cat: f.cat,
-      date: ym + '-' + pad(Math.min(f.day, dim)), memo: f.name, method: f.method || '',
+      date: ym + '-' + pad(Math.min(f.day, dim)), memo: f.name, note: f.memo || '', method: f.method || '',
       paid: !!(S.paid[ym] && S.paid[ym][f.id])
     });
   }
@@ -450,7 +452,7 @@ function deltaHtml(cur, prev, upIsBad = true) {
 
 function txRow(t, showDate) {
   const inc = t.type === 'income';
-  const meta = [showDate ? `${Number(t.date.slice(5, 7))}.${Number(t.date.slice(8))}(${weekday(t.date)})` : '', t.time, t.cat, t.card ? t.card + '카드' : t.method, t.holder].filter(Boolean).join(' · ');
+  const meta = [showDate ? `${Number(t.date.slice(5, 7))}.${Number(t.date.slice(8))}(${weekday(t.date)})` : '', t.time, t.cat, t.card ? t.card + '카드' : t.method, t.holder, t.note].filter(Boolean).join(' · ');
   const badge = t.fixed ? `<span class="badge">${t.paid ? '고정 ✓' : '고정'}</span>` : (t.src === 'auto' ? '<span class="badge">자동</span>' : '');
   return `<button class="tx" data-act="${t.fixed ? 'editFixed' : 'edit'}" data-id="${esc(t.fixed ? t.fixedId : t.id)}">
     <span class="ic">${catIcon(t.type, t.cat)}</span>
@@ -615,6 +617,25 @@ function undoConvert() {
   Object.values(S.paid).forEach(m => ids.forEach(id => delete m[id]));
   S.tx.push(...lastConvert.removed);
   lastConvert = null;
+  save(); render(); toast('되돌렸어요.');
+}
+
+let lastFixedDel = null;
+function deleteFixedItem(fid) {
+  const f = S.fixed.find(x => x.id === fid); if (!f) return;
+  const paid = [];
+  Object.entries(S.paid).forEach(([ym, m]) => { if (m[fid]) paid.push(ym); delete m[fid]; });
+  S.fixed = S.fixed.filter(x => x.id !== fid);
+  lastFixedDel = { f, paid };
+  save(); render();
+  toast('고정 항목을 삭제했어요.', { label: '되돌리기', act: 'undoFixedDel' });
+}
+function undoFixedDelete() {
+  if (!lastFixedDel) return;
+  const { f, paid } = lastFixedDel;
+  S.fixed.push(f);
+  paid.forEach(ym => { (S.paid[ym] = S.paid[ym] || {})[f.id] = true; });
+  lastFixedDel = null;
   save(); render(); toast('되돌렸어요.');
 }
 
@@ -804,9 +825,14 @@ function fixedRow(f, ym) {
   return `<div class="fixed-item">
     <button class="check ${paid ? 'on' : ''}" data-act="togglePaid" data-id="${f.id}" aria-label="${paid ? '완료 취소' : '완료 표시'}">${paid ? '✓' : ''}</button>
     <button class="body" data-act="editFixed" data-id="${f.id}">
-      <div style="display:flex;justify-content:space-between;gap:8px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${catIcon(f.type, f.cat)} ${esc(f.name)}</b><b style="white-space:nowrap;${inc ? 'color:var(--income-text)' : ''}">${inc ? '+' : '−'}${won(f.amount)}</b></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><b style="min-width:0;overflow-wrap:anywhere">${catIcon(f.type, f.cat)} ${esc(f.name)}</b><b style="white-space:nowrap;${inc ? 'color:var(--income-text)' : ''}">${inc ? '+' : '−'}${won(f.amount)}</b></div>
       <div class="sub" style="font-size:12px">매월 ${f.day}일 · ${esc(f.cat)}${f.method ? ' · ' + esc(f.method) : ''}${f.end ? ' · ~' + f.end.replace('-', '.') : ''}</div>
-    </button></div>`;
+      ${f.memo ? `<div class="sub" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📝 ${esc(f.memo)}</div>` : ''}
+    </button>
+    <div class="fixed-acts">
+      <button class="icon-btn sm" data-act="editFixed" data-id="${f.id}" aria-label="${esc(f.name)} 수정">✏️</button>
+      <button class="icon-btn sm" data-act="delFixedRow" data-id="${f.id}" aria-label="${esc(f.name)} 삭제">🗑️</button>
+    </div></div>`;
 }
 
 function renderFixed() {
@@ -937,25 +963,36 @@ function saveTx() {
 function openFixed(id, type) {
   const f = id ? S.fixed.find(x => x.id === id) : null;
   form = { kind: 'fixed', id: f ? f.id : null, type: f ? f.type : (type || 'expense'), cat: f ? f.cat : '', method: f ? (f.method || '') : '계좌이체' };
-  drawFixed(f ? f.amount : 0, f ? f.name : '', f ? f.day : 25, f ? f.start : ui.month, f ? (f.end || '') : '');
+  drawFixed(f ? f.amount : 0, f ? f.name : '', f ? f.day : 25, f ? f.start : ui.month, f ? (f.end || '') : '', f ? (f.memo || '') : '');
 }
-function drawFixed(amount, name, day, start, end) {
+// 일반 내역 → 고정 항목 전환: 내역 값으로 채운 고정 항목 화면을 열어 이름·메모 등을 고친 뒤 저장
+function openFixedFromTx(t) {
+  form = { kind: 'fixed', id: null, type: t.type, cat: t.cat, method: t.method || '', convertFrom: t.id, convertYm: t.date.slice(0, 7), convertTx: t };
+  const memo = [t.card && t.card + '카드', t.holder].filter(Boolean).join(' · ');
+  drawFixed(t.amount, t.memo || t.cat, Number(t.date.slice(8)), t.date.slice(0, 7), '', memo);
+}
+function drawFixed(amount, name, day, start, end, memo) {
   const f = form;
+  const conv = !!f.convertFrom;
+  const label = f.type === 'income' ? '고정 수입' : '고정비';
+  const same = conv && S.fixed.find(x => x.type === f.type && x.amount === amount && x.name === name && fixedActive(x, f.convertYm));
   openSheet(`
-    <h3>${f.id ? '고정 항목 수정' : '고정 항목 추가'}<button class="icon-btn" data-act="closeSheet" aria-label="닫기">✕</button></h3>
+    <h3>${conv ? label + '로 전환' : f.id ? '고정 항목 수정' : '고정 항목 추가'}<button class="icon-btn" data-act="closeSheet" aria-label="닫기">✕</button></h3>
+    ${conv ? `<p class="sub" style="margin:-6px 0 12px">이 내역은 ${label} 항목으로 바뀌고 ${Number(f.convertYm.slice(5))}월은 납부 완료로 표시돼요. 다음 달부터 매달 자동으로 들어가요. 저장 전에 이름·메모·결제일을 고칠 수 있어요.${same ? '<br><b>⚠️ 같은 이름·금액의 고정 항목이 이미 있어요.</b>' : ''}</p>` : ''}
     <div class="field"><div class="seg"><button type="button" class="${f.type === 'expense' ? 'on' : ''}" data-pick-type="expense">고정 지출</button><button type="button" class="${f.type === 'income' ? 'on' : ''}" data-pick-type="income">고정 수입</button></div></div>
     <div class="field"><label for="fName">이름</label><input id="fName" class="input" maxlength="30" placeholder="예: 월세, 통신비, 넷플릭스" value="${esc(name)}"></div>
+    <div class="field"><label for="fMemo">메모 (선택)</label><input id="fMemo" class="input" maxlength="60" placeholder="예: 약정 2027.6까지, 자동이체 계좌" value="${esc(memo || '')}"></div>
     ${amountField(amount)}
     <div class="field"><label>카테고리</label>${catGrid(f.type, f.cat)}</div>
     <div class="two"><div class="field"><label for="fDay">매월 결제일</label><select id="fDay" class="input">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${i + 1 === day ? 'selected' : ''}>${i + 1}일${i + 1 === 31 ? ' (말일)' : ''}</option>`).join('')}</select></div>
       <div class="field"><label>결제수단</label><select id="fMethod" class="input">${['', ...METHODS].map(m => `<option value="${m}" ${m === f.method ? 'selected' : ''}>${m || '미지정'}</option>`).join('')}</select></div></div>
     <div class="two"><div class="field"><label for="fStart">시작 월</label><input id="fStart" class="input" type="month" value="${start}"></div>
       <div class="field"><label for="fEnd">종료 월 (선택)</label><input id="fEnd" class="input" type="month" value="${end}"></div></div>
-    <div class="row-btns">${f.id ? '<button class="btn danger" data-act="deleteFixed">삭제</button>' : ''}<button class="btn primary" data-act="saveFixed">저장</button></div>
+    <div class="row-btns">${f.id ? '<button class="btn danger" data-act="deleteFixed">삭제</button>' : ''}<button class="btn primary" data-act="saveFixed">${conv ? '전환하기' : '저장'}</button></div>
   `);
 }
 function readFixedForm() {
-  return { amount: parseAmount(document.getElementById('fAmount').value), name: document.getElementById('fName').value.trim(), day: Number(document.getElementById('fDay').value), method: document.getElementById('fMethod').value, start: document.getElementById('fStart').value, end: document.getElementById('fEnd').value };
+  return { amount: parseAmount(document.getElementById('fAmount').value), name: document.getElementById('fName').value.trim(), memo: document.getElementById('fMemo').value.trim(), day: Number(document.getElementById('fDay').value), method: document.getElementById('fMethod').value, start: document.getElementById('fStart').value, end: document.getElementById('fEnd').value };
 }
 function saveFixed() {
   const v = readFixedForm();
@@ -964,7 +1001,23 @@ function saveFixed() {
   if (!form.cat) return toast('카테고리를 선택해 주세요.');
   if (!/^\d{4}-\d{2}$/.test(v.start)) return toast('시작 월을 확인해 주세요.');
   if (v.end && v.end < v.start) return toast('종료 월이 시작 월보다 빨라요.');
-  const data = { type: form.type, name: v.name, amount: v.amount, cat: form.cat, day: v.day, method: v.method, start: v.start, end: v.end || null };
+  const data = { type: form.type, name: v.name, memo: v.memo, amount: v.amount, cat: form.cat, day: v.day, method: v.method, start: v.start, end: v.end || null };
+  if (form.convertFrom) {
+    const f = { id: uid(), ...data };
+    S.fixed.push(f);
+    const ym = form.convertYm;
+    const covers = fixedActive(f, ym);
+    let removed = [];
+    // 고정 항목이 원래 내역의 달을 포함할 때만 원래 내역을 지우고 납부 완료로 표시 (그래야 금액이 빠지거나 겹치지 않음)
+    if (covers) {
+      (S.paid[ym] = S.paid[ym] || {})[f.id] = true;
+      removed = S.tx.filter(x => x.id === form.convertFrom);
+      S.tx = S.tx.filter(x => x.id !== form.convertFrom);
+    }
+    lastConvert = { removed, created: [f.id] };
+    save(); closeSheet(); render();
+    return toast(covers ? '고정 항목으로 전환했어요.' : '고정 항목을 추가했어요. 원래 내역은 남겨뒀어요.', { label: '되돌리기', act: 'undoConvert' });
+  }
   if (form.id) Object.assign(S.fixed.find(x => x.id === form.id), data);
   else S.fixed.push({ id: uid(), ...data });
   save(); closeSheet(); render(); toast('저장했어요.');
@@ -1173,7 +1226,7 @@ function applySmsItems(items, auto) {
 function rerenderForm() {
   // 입력값을 유지하면서 폼 다시 그리기
   if (form.kind === 'tx') { const v = readTxForm(); drawTx(v.amount, v.date, v.memo, v.repeat); }
-  else if (form.kind === 'fixed') { const v = readFixedForm(); form.method = v.method; drawFixed(v.amount, v.name, v.day, v.start, v.end); }
+  else if (form.kind === 'fixed') { const v = readFixedForm(); form.method = v.method; drawFixed(v.amount, v.name, v.day, v.start, v.end, v.memo); }
 }
 
 document.addEventListener('click', e => {
@@ -1224,12 +1277,13 @@ document.addEventListener('click', e => {
       if (!form.cat) return toast('카테고리를 선택해 주세요.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return toast('날짜를 확인해 주세요.');
       const orig = S.tx.find(x => x.id === form.id); if (!orig) break;
-      const t = { ...orig, type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method };
-      const label = form.type === 'income' ? '고정 수입' : '고정비';
-      const same = S.fixed.find(f => f.type === t.type && f.amount === t.amount && f.name === (t.memo || t.cat) && fixedActive(f, t.date.slice(0, 7)));
-      if (!confirm(`'${t.memo || t.cat}' ${won(t.amount)}을(를) 매월 ${Number(t.date.slice(8))}일 ${label}로 전환할까요?\n\n· 이 내역은 ${label} 항목으로 바뀌어요\n· ${Number(t.date.slice(5, 7))}월은 납부 완료로 표시돼요\n· 다음 달부터 매달 자동으로 들어가요${same ? '\n\n⚠️ 같은 이름·금액의 고정 항목이 이미 있어요.' : ''}`)) break;
-      closeSheet(); convertToFixed([t]); break;
+      openFixedFromTx({ ...orig, type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method });
+      break;
     }
+    case 'delFixedRow':
+      if (confirm('이 고정 항목을 삭제할까요?\n지난 달 기록에서도 사라져요. 지난 기록을 남기려면 대신 수정에서 "종료 월"을 설정하세요.')) deleteFixedItem(id);
+      break;
+    case 'undoFixedDel': undoFixedDelete(); break;
     case 'selToFixed': {
       const list = S.tx.filter(t => ui.sel.has(t.id));
       if (list.length && confirm(`선택한 ${list.length}건을 매월 반복되는 고정 항목으로 전환할까요?\n\n· 각 내역의 날짜(일)가 매월 결제일이 돼요\n· 해당 월은 납부 완료로 표시돼요`)) {
@@ -1246,9 +1300,7 @@ document.addEventListener('click', e => {
       break;
     case 'deleteFixed':
       if (confirm('이 고정 항목을 삭제할까요?\n지난 달 기록에서도 사라져요. 지난 기록을 남기려면 대신 "종료 월"을 설정하세요.')) {
-        const fid = form.id; S.fixed = S.fixed.filter(x => x.id !== fid);
-        Object.values(S.paid).forEach(m => delete m[fid]);
-        save(); closeSheet(); render(); toast('삭제했어요.');
+        const fid = form.id; closeSheet(); deleteFixedItem(fid);
       }
       break;
     case 'togglePaid': {
