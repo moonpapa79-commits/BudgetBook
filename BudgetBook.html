@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="가계부">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>가계부</title>
 <style>
 :root {
@@ -256,6 +259,21 @@ table.data th { color: var(--muted); font-weight: 600; }
 .cat-pill { display: inline-flex; align-items: center; gap: 4px; padding: 6px 6px 6px 10px; border-radius: 999px; background: var(--surface-2); font-size: 13px; }
 .cat-pill button { border: 0; background: none; color: var(--muted); font-size: 15px; width: 20px; height: 20px; padding: 0; line-height: 1; }
 
+/* SMS import */
+textarea.input { min-height: 110px; resize: vertical; font-size: 13px; line-height: 1.45; }
+.sms-item { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--border); align-items: start; }
+.sms-item input[type=checkbox] { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+.sms-item .top { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+.sms-item .top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sms-item .meta { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+.sms-item .meta b { color: var(--ink-2); font-weight: 600; }
+.sms-item select { padding: 7px 10px; font-size: 13px; border-radius: 9px; }
+.sms-item.off .top, .sms-item.off .meta { opacity: .5; }
+.badge.cancel { background: #d03b3b; color: #fff; }
+.badge.fix { background: var(--s3); color: #fff; }
+.btn:disabled { opacity: .5; }
+.btn.outline { background: var(--surface); border: 1px solid var(--border); }
+
 .toast { position: fixed; left: 50%; bottom: calc(150px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(10px); background: var(--ink); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; z-index: 60; opacity: 0; transition: .2s; pointer-events: none; white-space: nowrap; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -375,7 +393,7 @@ function monthEntries(ym) {
       paid: !!(S.paid[ym] && S.paid[ym][f.id])
     });
   }
-  return list.sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
+  return list.sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.created || 0) - (a.created || 0));
 }
 function summary(ym) {
   const e = monthEntries(ym);
@@ -386,7 +404,7 @@ function summary(ym) {
     if (t.fixed) s.fixedExp += t.amount; else s.varExp += t.amount;
     s.byCat[t.cat] = (s.byCat[t.cat] || 0) + t.amount;
     s.byDay[Number(t.date.slice(8)) - 1] += t.amount;
-    const m = t.method || '미지정';
+    const m = t.card ? t.card + '카드' : (t.method || '미지정');
     s.byMethod[m] = (s.byMethod[m] || 0) + t.amount;
   }
   s.balance = s.income - s.expense;
@@ -416,7 +434,7 @@ function deltaHtml(cur, prev, upIsBad = true) {
 
 function txRow(t, showDate) {
   const inc = t.type === 'income';
-  const meta = [showDate ? `${Number(t.date.slice(5, 7))}.${Number(t.date.slice(8))}(${weekday(t.date)})` : '', t.cat, t.method].filter(Boolean).join(' · ');
+  const meta = [showDate ? `${Number(t.date.slice(5, 7))}.${Number(t.date.slice(8))}(${weekday(t.date)})` : '', t.time, t.cat, t.card ? t.card + '카드' : t.method, t.holder].filter(Boolean).join(' · ');
   const badge = t.fixed ? `<span class="badge">${t.paid ? '고정 ✓' : '고정'}</span>` : '';
   return `<button class="tx" data-act="${t.fixed ? 'editFixed' : 'edit'}" data-id="${esc(t.fixed ? t.fixedId : t.id)}">
     <span class="ic">${catIcon(t.type, t.cat)}</span>
@@ -453,6 +471,10 @@ function renderHome() {
   const recent = s.entries.filter(t => !t.fixed || t.date <= todayStr()).slice(0, 6);
   const cats = Object.entries(s.byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const unpaid = s.entries.filter(t => t.fixed && t.type === 'expense' && !t.paid);
+  const bDays = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
+  const backupCard = (S.tx.length + S.fixed.length) >= 5 && (bDays === null || bDays >= 14)
+    ? `<div class="card" style="display:flex;align-items:center;gap:12px"><span style="font-size:26px">💾</span><div style="flex:1;min-width:0"><b>백업할 때가 됐어요</b><div class="sub">${bDays === null ? '아직 한 번도 백업하지 않았어요' : bDays + '일 전에 마지막으로 백업했어요'}</div></div><button class="btn primary" data-act="export">백업</button></div>` : '';
+  const smsBtn = `<button class="btn outline block" data-act="sms" style="margin-bottom:12px">📩 카드 문자 붙여넣어 입력</button>`;
 
   return `
   <div class="card hero">
@@ -466,6 +488,8 @@ function renderHome() {
       <div class="kpi"><div class="k">고정비</div><div class="v">${won(s.fixedExp)}</div></div>
     </div>
   </div>
+  ${smsBtn}
+  ${backupCard}
   ${budgetCard}
   ${unpaid.length ? `<div class="card"><h2>납부 예정 고정비 <small>${unpaid.length}건 · ${won(unpaid.reduce((a, b) => a + b.amount, 0))}</small></h2>
     ${unpaid.slice(0, 4).map(t => fixedRow(S.fixed.find(f => f.id === t.fixedId), ui.month)).join('')}
@@ -688,7 +712,7 @@ function renderStats() {
 
   <div class="card"><h2>일별 지출</h2>${dailyChart(s)}</div>
 
-  ${methods.length ? `<div class="card"><h2>결제수단별</h2><div class="rank">${methods.map(([m, v]) => `<div class="r"><span class="e">${m === '카드' ? '💳' : m === '현금' ? '💵' : m === '계좌이체' ? '🏦' : '❔'}</span><div><div class="top"><b>${esc(m)}</b><span class="muted">${pct(v, s.expense)}%</span></div><div class="bar"><i style="width:${Math.max(2, v / methods[0][1] * 100)}%"></i></div></div><div class="amt">${won(v)}</div></div>`).join('')}</div></div>` : ''}
+  ${methods.length ? `<div class="card"><h2>결제수단별</h2><div class="rank">${methods.map(([m, v]) => `<div class="r"><span class="e">${m.includes('카드') ? '💳' : m === '현금' ? '💵' : m === '계좌이체' ? '🏦' : '❔'}</span><div><div class="top"><b>${esc(m)}</b><span class="muted">${pct(v, s.expense)}%</span></div><div class="bar"><i style="width:${Math.max(2, v / methods[0][1] * 100)}%"></i></div></div><div class="amt">${won(v)}</div></div>`).join('')}</div></div>` : ''}
   `;
 }
 
@@ -748,7 +772,7 @@ function renderSettings() {
   <div class="card"><h2>지출 카테고리</h2>${catBlock('expense')}</div>
   <div class="card"><h2>수입 카테고리</h2>${catBlock('income')}</div>
   <div class="card"><h2>데이터 <small>이 기기의 브라우저에 저장돼요</small></h2>
-    <button class="set-row" data-act="export"><span><span class="t">백업 파일 내보내기</span><br><span class="d">JSON 파일로 저장 — 기기를 옮길 때 사용</span></span>›</button>
+    <button class="set-row" data-act="export"><span><span class="t">백업 파일 내보내기</span><br><span class="d">${S.lastBackup ? '마지막 백업 ' + new Date(S.lastBackup).toLocaleDateString('ko-KR') : '아직 백업한 적 없음'} · 기기를 옮길 때도 사용</span></span>›</button>
     <button class="set-row" data-act="import"><span><span class="t">백업 파일 불러오기</span><br><span class="d">현재 데이터를 백업 내용으로 바꿔요</span></span>›</button>
     <button class="set-row" data-act="csv"><span><span class="t">CSV 내보내기</span><br><span class="d">엑셀·구글 시트에서 열 수 있어요</span></span>›</button>
     <button class="set-row" data-act="sample"><span><span class="t">샘플 데이터 넣기</span><br><span class="d">최근 6개월 예시 데이터로 둘러보기</span></span>›</button>
@@ -790,6 +814,7 @@ function drawTx(amount, date, memo, repeat = false) {
   const f = form;
   openSheet(`
     <h3>${f.id ? '내역 수정' : '내역 추가'}<button class="icon-btn" data-act="closeSheet" aria-label="닫기">✕</button></h3>
+    ${f.id ? '' : '<button class="btn outline block" style="margin-bottom:14px" data-act="sms">📩 카드 문자로 입력</button>'}
     <div class="field"><div class="seg"><button type="button" class="${f.type === 'expense' ? 'on' : ''}" data-pick-type="expense">지출</button><button type="button" class="${f.type === 'income' ? 'on' : ''}" data-pick-type="income">수입</button></div></div>
     ${amountField(amount)}
     <div class="field"><label>카테고리</label>${catGrid(f.type, f.cat)}</div>
@@ -815,6 +840,7 @@ function saveTx() {
   if (form.id) {
     const t = S.tx.find(x => x.id === form.id);
     Object.assign(t, { type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method });
+    if (form.method !== '카드') delete t.card;
   } else {
     S.tx.push({ id: uid(), type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method, created: Date.now() });
   }
@@ -863,6 +889,160 @@ function openBudget() {
     ${amountField(S.budget)}
     <p class="sub">고정비를 포함한 한 달 전체 지출 기준이에요. 0으로 두면 예산 기능이 꺼져요.</p>
     <button class="btn primary block" data-act="saveBudget">저장</button>`);
+}
+
+/* ---------- 카드 문자 인식 ---------- */
+const CARD_RE = /(현대|신한|삼성|KB국민|국민|KB|롯데|하나|우리|BC|비씨|NH농협|농협|NH|씨티|카카오뱅크|토스)/;
+const CARD_NAME = { '국민': 'KB국민', 'KB': 'KB국민', '비씨': 'BC', '농협': 'NH농협', 'NH': 'NH농협' };
+const CAT_RULES = [
+  ['구독', /구독|넷플릭스|NETFLIX|유튜브|YOUTUBE|멜론|지니뮤직|디즈니|티빙|웨이브|왓챠|쿠팡와우|APPLE\.COM|GOOGLE/i],
+  ['의료·건강', /병원|의원|약국|치과|한의원|내과|외과|피부과|안과|이비인후과|소아과|검진/],
+  ['카페·간식', /스타벅스|커피|카페|투썸|이디야|메가엠지씨|빽다방|컴포즈|할리스|폴바셋|파리바게|뚜레쥬르|배스킨|던킨|베이커리|제과|GS25|CU|씨유|세븐일레븐|이마트24|미니스톱|편의점/i],
+  ['식비', /마트|하나로|홈플러스|코스트코|식자재|정육|축산|식당|김밥|분식|치킨|피자|버거|맥도날드|롯데리아|KFC|배달의민족|배민|요기요|쿠팡이츠|국밥|칼국수|냉면|반찬|푸드|한식|중식|일식|고기|횟집|샤브/i],
+  ['자동차', /주유|오일|에너지|칼텍스|S-OIL|하이패스|주차|세차|카센터|타이어/i],
+  ['교통', /택시|카카오T|티머니|버스|지하철|코레일|KTX|SRT|철도/i],
+  ['주거·통신', /SKT|에스케이텔레콤|케이티|유플러스|U\+|통신|관리비|전기요금|도시가스|수도/i],
+  ['보험', /보험|생명|화재|손해/],
+  ['문화·여가', /CGV|메가박스|롯데시네마|영화|서점|교보|영풍|YES24|알라딘|노래|PC방|볼링|헬스|피트니스|공연|티켓/i],
+  ['교육', /학원|교육|학습|어학/],
+  ['여행', /호텔|숙박|야놀자|여기어때|에어비앤비|항공|리조트|펜션/i],
+  ['생활', /다이소|세탁|철물|홈센터/],
+  ['쇼핑', /쿠팡|11번가|G마켓|지마켓|옥션|무신사|올리브영|백화점|아울렛|네이버페이|SSG|에이블리|지그재그|알리|테무/i]
+];
+
+function splitMessages(text) {
+  const t = text.replace(/\r/g, '').replace(/ /g, ' ');
+  const parts = t.includes('[Web발신]') ? t.split('[Web발신]') : t.split(/\n\s*\n/);
+  return parts.map(s => s.trim()).filter(Boolean);
+}
+function inferYear(mm) {
+  const now = new Date();
+  // 1월에 12월 문자를 넣는 경우처럼, 미래 달이면 작년으로 본다
+  return mm > now.getMonth() + 2 ? now.getFullYear() - 1 : now.getFullYear();
+}
+function parseSms(s) {
+  if (!/승인|사용|결제/.test(s)) return null;
+  let amount = 0; const re = /([\d,]{1,15})\s*원/g; let m;
+  while ((m = re.exec(s))) {
+    if (/누적|잔액|잔여|한도|포인트/.test(s.slice(Math.max(0, m.index - 6), m.index))) continue;
+    amount = parseAmount(m[1]); if (amount) break;
+  }
+  if (!amount) return null;
+  const dm = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
+  let date = todayStr(), time = '', merchant = '';
+  if (dm) {
+    const mm = Number(dm[1]), dd = Number(dm[2]);
+    date = `${inferYear(mm)}-${pad(mm)}-${pad(dd)}`;
+    time = `${pad(Number(dm[3]))}:${dm[4]}`;
+    const lines = s.slice(dm.index + dm[0].length).split('\n').map(x => x.trim());
+    merchant = lines[0] || lines.slice(1).find(Boolean) || '';
+  }
+  merchant = merchant.replace(/(누적|잔액|잔여).*$/, '').trim();
+  if (!merchant) {
+    const ls = s.split('\n').map(x => x.trim()).filter(x => x && !/원|승인|누적|\d{1,2}\/\d{1,2}|[*＊]/.test(x));
+    merchant = ls[ls.length - 1] || '';
+  }
+  const cm = s.match(CARD_RE);
+  const hm = s.match(/([가-힣][*＊][가-힣]{0,3})/);
+  return {
+    cancel: /취소/.test(s), amount, date, time,
+    merchant: merchant.slice(0, 40) || '카드 결제',
+    card: cm ? (CARD_NAME[cm[1]] || cm[1]) : '',
+    holder: hm ? hm[1] : '',
+    inst: (s.match(/(일시불|\d+\s*개월)/) || [])[1] || ''
+  };
+}
+function guessCat(merchant) {
+  const names = S.cats.expense.map(c => c.name);
+  // 같은 가맹점을 예전에 어떤 카테고리로 저장했는지 먼저 따른다
+  for (let i = S.tx.length - 1; i >= 0; i--) {
+    const t = S.tx[i];
+    if (t.type === 'expense' && t.memo === merchant && names.includes(t.cat)) return t.cat;
+  }
+  for (const [cat, re] of CAT_RULES) if (re.test(merchant) && names.includes(cat)) return cat;
+  return names.includes('기타') ? '기타' : names[0];
+}
+
+let smsItems = [];
+function openSms(prefill) {
+  form = { kind: 'sms' }; smsItems = [];
+  openSheet(`<h3>카드 문자로 입력<button class="icon-btn" data-act="closeSheet" aria-label="닫기">✕</button></h3>
+    <p class="sub" style="margin:-6px 0 10px">카드 승인 문자를 복사해서 붙여넣으세요. 여러 개를 한꺼번에 넣어도 돼요.</p>
+    <div class="field" style="margin-bottom:8px"><textarea id="smsText" class="input" placeholder="[Web발신]&#10;현대 Zero 승인&#10;홍*동&#10;12,500원 일시불&#10;12/11 13:55&#10;스타벅스"></textarea></div>
+    <div class="row-btns"><button class="btn" data-act="smsPaste">📋 붙여넣기</button><button class="btn" data-act="smsClear">지우기</button></div>
+    <div id="smsPreview"></div>`);
+  if (prefill) { document.getElementById('smsText').value = prefill; runSmsParse(); }
+}
+function runSmsParse() {
+  const ta = document.getElementById('smsText'); if (!ta) return;
+  const items = splitMessages(ta.value).map(parseSms).filter(Boolean).map(p => ({
+    ...p, key: `${p.date} ${p.time}|${p.amount}|${p.merchant}`, cat: guessCat(p.merchant), on: true, note: ''
+  }));
+  for (const it of items) {
+    if (it.cancel) continue;
+    if (S.tx.some(t => t.smsKey === it.key)) { it.on = false; it.dup = true; it.note = '이미 입력된 내역'; continue; }
+    const ym = it.date.slice(0, 7);
+    const f = S.fixed.find(f => f.type === 'expense' && fixedActive(f, ym) && f.amount === it.amount);
+    if (f) { it.fixedMatch = f.id; it.note = `고정비 '${f.name}' 납부 완료로 표시`; }
+  }
+  for (const c of items.filter(i => i.cancel)) {
+    const pair = items.find(a => !a.cancel && !a.cancelled && a.amount === c.amount && a.merchant === c.merchant);
+    if (pair) {
+      pair.cancelled = true; pair.on = false; pair.note = '취소된 결제';
+      const o = pair.dup && S.tx.find(t => t.smsKey === pair.key);
+      if (o) { c.target = o.id; c.note = '저장된 승인 내역 삭제'; }
+      else { c.on = false; c.note = '함께 붙여넣은 승인과 상쇄돼요'; }
+      continue;
+    }
+    const orig = [...S.tx].reverse().find(t => t.type === 'expense' && t.amount === c.amount && t.memo === c.merchant);
+    if (orig) { c.target = orig.id; c.note = `${Number(orig.date.slice(5, 7))}/${Number(orig.date.slice(8))} 승인 내역 삭제`; }
+    else { c.on = false; c.note = '원래 승인 내역을 찾지 못했어요'; }
+  }
+  smsItems = items; drawSmsPreview();
+}
+function drawSmsPreview() {
+  const box = document.getElementById('smsPreview'); if (!box) return;
+  const hasText = document.getElementById('smsText').value.trim();
+  if (!smsItems.length) {
+    box.innerHTML = hasText ? '<div class="empty" style="padding:16px 8px">카드 승인 문자를 찾지 못했어요.<br>문자 전체(금액·날짜·가맹점)를 붙여넣었는지 확인해 주세요.</div>' : '';
+    return;
+  }
+  const sel = smsItems.filter(i => i.on);
+  const add = sel.filter(i => !i.cancel), del = sel.filter(i => i.cancel);
+  const total = add.filter(i => !i.fixedMatch).reduce((a, b) => a + b.amount, 0);
+  const label = [add.length ? `${add.length}건 저장${total ? ' (' + won(total) + ')' : ''}` : '', del.length ? `${del.length}건 취소 반영` : ''].filter(Boolean).join(' · ') || '선택된 내역 없음';
+  box.innerHTML = `<div class="sub" style="padding:14px 0 2px">${smsItems.length}건 인식 · 체크한 항목만 저장돼요</div>
+    ${smsItems.map((it, i) => `<div class="sms-item ${it.on ? '' : 'off'}">
+      <input type="checkbox" data-sms-on="${i}" ${it.on ? 'checked' : ''} ${it.cancel && !it.target ? 'disabled' : ''} aria-label="${esc(it.merchant)} 선택">
+      <div>
+        <div class="top"><span>${esc(it.merchant)}${it.cancel ? '<span class="badge cancel">취소</span>' : ''}${it.dup ? '<span class="badge">중복</span>' : ''}${it.fixedMatch ? '<span class="badge fix">고정비</span>' : ''}</span><span>${it.cancel ? '' : '−'}${won(it.amount)}</span></div>
+        <div class="meta">${[`${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8))} ${it.time}`, it.card && it.card + '카드', it.holder, it.inst].filter(Boolean).map(esc).join(' · ')}${it.note ? ` · <b>${esc(it.note)}</b>` : ''}</div>
+        ${it.cancel || it.fixedMatch ? '' : `<select class="input" data-sms-cat="${i}" aria-label="카테고리">${S.cats.expense.map(c => `<option value="${esc(c.name)}" ${c.name === it.cat ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>`}
+      </div></div>`).join('')}
+    <button class="btn primary block" style="margin-top:12px" data-act="smsSave" ${sel.length ? '' : 'disabled'}>${label}</button>`;
+}
+function saveSms() {
+  let added = 0, removed = 0, paid = 0, lastDate = '';
+  const now = Date.now();
+  smsItems.filter(i => i.on).forEach((it, k) => {
+    if (it.cancel) {
+      const n = S.tx.length; S.tx = S.tx.filter(t => t.id !== it.target);
+      if (S.tx.length < n) removed++;
+      return;
+    }
+    if (it.fixedMatch) {
+      const ym = it.date.slice(0, 7);
+      (S.paid[ym] = S.paid[ym] || {})[it.fixedMatch] = true; paid++;
+    } else {
+      S.tx.push({ id: uid() + k, type: 'expense', amount: it.amount, cat: it.cat, date: it.date, time: it.time, memo: it.merchant, method: '카드', card: it.card, holder: it.holder, smsKey: it.key, created: now + k });
+      added++;
+    }
+    if (it.date > lastDate) lastDate = it.date;
+  });
+  save(); closeSheet();
+  if (lastDate) ui.month = lastDate.slice(0, 7);
+  render();
+  toast([added && `${added}건 저장`, paid && `고정비 ${paid}건 납부 표시`, removed && `${removed}건 취소 반영`].filter(Boolean).join(' · ') || '변경 사항이 없어요.');
 }
 
 /* ---------- 이벤트 ---------- */
@@ -921,6 +1101,16 @@ document.addEventListener('click', e => {
       if (m[id]) delete m[id]; else m[id] = true;
       save(); render(); break;
     }
+    case 'sms': openSms(''); break;
+    case 'smsSave': saveSms(); break;
+    case 'smsClear': document.getElementById('smsText').value = ''; runSmsParse(); break;
+    case 'smsPaste':
+      if (!navigator.clipboard || !navigator.clipboard.readText) { toast('입력칸을 길게 눌러 붙여넣어 주세요.'); break; }
+      navigator.clipboard.readText().then(t => {
+        const ta = document.getElementById('smsText'); if (!ta) return;
+        ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t; runSmsParse();
+      }).catch(() => toast('입력칸을 길게 눌러 붙여넣어 주세요.'));
+      break;
     case 'setBudget': openBudget(); break;
     case 'saveBudget': S.budget = parseAmount(document.getElementById('fAmount').value); save(); closeSheet(); render(); toast('예산을 저장했어요.'); break;
     case 'toggleTable': ui.showTable[a.dataset.key] = !ui.showTable[a.dataset.key]; render(); break;
@@ -955,10 +1145,19 @@ document.addEventListener('input', e => {
     const n = parseAmount(e.target.value);
     e.target.value = n ? n.toLocaleString('ko-KR') : '';
   }
+  if (e.target.id === 'smsText') {
+    clearTimeout(smsTimer); smsTimer = setTimeout(runSmsParse, 150);
+  }
   if (e.target.dataset.input === 'listQuery') {
     ui.listQuery = e.target.value;
     document.getElementById('listResults').innerHTML = listResults();
   }
+});
+let smsTimer;
+document.addEventListener('change', e => {
+  const on = e.target.dataset.smsOn, cat = e.target.dataset.smsCat;
+  if (on !== undefined && smsItems[on]) { smsItems[on].on = e.target.checked; drawSmsPreview(); }
+  if (cat !== undefined && smsItems[cat]) smsItems[cat].cat = e.target.value;
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.classList.contains('show')) closeSheet(); });
 
@@ -988,7 +1187,7 @@ function download(name, content, type) {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
 }
-function exportJson() { download(`가계부_백업_${todayStr()}.json`, JSON.stringify(S, null, 2), 'application/json'); toast('백업 파일을 저장했어요.'); }
+function exportJson() { S.lastBackup = Date.now(); save(); render(); download(`가계부_백업_${todayStr()}.json`, JSON.stringify(S, null, 2), 'application/json'); toast('백업 파일을 저장했어요.'); }
 function exportCsv() {
   const rows = [['날짜', '구분', '카테고리', '금액', '메모', '결제수단', '고정여부']];
   const all = [...S.tx].sort((a, b) => a.date.localeCompare(b.date));
@@ -1064,6 +1263,22 @@ function toast(msg) {
 }
 
 render();
+
+/* 공유하기(안드로이드)·링크로 넘어온 문자 */
+const params = new URLSearchParams(location.search);
+const shared = [params.get('title'), params.get('text'), params.get('sms')].filter(Boolean).join('\n').trim();
+if (shared) {
+  history.replaceState(null, '', location.pathname);
+  setTimeout(() => openSms(shared), 60);
+}
+
+/* 브라우저가 데이터를 임의로 지우지 않도록 요청 */
+if (navigator.storage && navigator.storage.persist) {
+  navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 })();
 </script>
 </body>
