@@ -315,6 +315,7 @@ textarea.input { min-height: 110px; resize: vertical; font-size: 13px; line-heig
 
 /* ---------- 상수 & 상태 ---------- */
 const KEY = 'gagyebu.v1';
+const APP_VER = '2026.12.11-3';
 const DEFAULT_CATS = {
   expense: [
     { name: '식비', icon: '🍚' }, { name: '카페·간식', icon: '☕' }, { name: '교통', icon: '🚌' },
@@ -778,7 +779,8 @@ function renderSettings() {
     <button class="set-row" data-act="sample"><span><span class="t">샘플 데이터 넣기</span><br><span class="d">최근 6개월 예시 데이터로 둘러보기</span></span>›</button>
     <button class="set-row" data-act="reset"><span><span class="t" style="color:var(--bad-text)">모든 데이터 삭제</span><br><span class="d">되돌릴 수 없어요</span></span>›</button>
   </div>
-  <p class="sub" style="text-align:center;margin:16px 0">내역 ${S.tx.length}건 · 고정 항목 ${S.fixed.length}건<br><span class="muted">브라우저 데이터를 지우면 기록도 지워지니 주기적으로 백업해 주세요.</span></p>`;
+  <p class="sub" style="text-align:center;margin:16px 0">내역 ${S.tx.length}건 · 고정 항목 ${S.fixed.length}건<br><span class="muted">브라우저 데이터를 지우면 기록도 지워지니 주기적으로 백업해 주세요.</span><br>
+  <span class="muted">앱 버전 ${APP_VER}</span> · <button class="link" data-act="hardReload">최신 버전으로 새로고침</button></p>`;
 }
 
 /* ---------- 시트(입력 폼) ---------- */
@@ -839,8 +841,13 @@ function saveTx() {
   }
   if (form.id) {
     const t = S.tx.find(x => x.id === form.id);
+    const oldCat = t.cat;
     Object.assign(t, { type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method });
     if (form.method !== '카드') delete t.card;
+    if (t.memo && oldCat !== form.cat) {
+      const others = S.tx.filter(x => x !== t && x.type === t.type && x.memo === t.memo && x.cat !== form.cat);
+      if (others.length && confirm(`'${t.memo}' 내역 ${others.length}건도 '${form.cat}'(으)로 바꿀까요?`)) others.forEach(x => { x.cat = form.cat; });
+    }
   } else {
     S.tx.push({ id: uid(), type: form.type, amount: v.amount, cat: form.cat, date: v.date, memo: v.memo, method: form.method, created: Date.now() });
   }
@@ -957,10 +964,15 @@ function guessCat(merchant) {
   // 같은 가맹점을 예전에 어떤 카테고리로 저장했는지 먼저 따른다
   for (let i = S.tx.length - 1; i >= 0; i--) {
     const t = S.tx[i];
-    if (t.type === 'expense' && t.memo === merchant && names.includes(t.cat)) return t.cat;
+    // '기타'는 자동 분류 실패로 들어간 경우가 많으니 규칙보다 우선하지 않는다
+    if (t.type === 'expense' && t.memo === merchant && names.includes(t.cat) && t.cat !== '기타') return t.cat;
   }
+  return ruleCat(merchant) || (names.includes('기타') ? '기타' : names[0]);
+}
+function ruleCat(merchant) {
+  const names = S.cats.expense.map(c => c.name);
   for (const [cat, re] of CAT_RULES) if (re.test(merchant) && names.includes(cat)) return cat;
-  return names.includes('기타') ? '기타' : names[0];
+  return '';
 }
 
 let smsItems = [];
@@ -1111,6 +1123,16 @@ document.addEventListener('click', e => {
         ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t; runSmsParse();
       }).catch(() => toast('입력칸을 길게 눌러 붙여넣어 주세요.'));
       break;
+    case 'hardReload':
+      // 가계부 기록(localStorage)은 그대로 두고, 저장된 앱 파일만 비운 뒤 다시 받는다
+      (async () => {
+        try {
+          if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.update())); }
+          if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+        } catch (_) {}
+        location.replace(location.pathname + '?v=' + Date.now());
+      })();
+      break;
     case 'setBudget': openBudget(); break;
     case 'saveBudget': S.budget = parseAmount(document.getElementById('fAmount').value); save(); closeSheet(); render(); toast('예산을 저장했어요.'); break;
     case 'toggleTable': ui.showTable[a.dataset.key] = !ui.showTable[a.dataset.key]; render(); break;
@@ -1157,7 +1179,11 @@ let smsTimer;
 document.addEventListener('change', e => {
   const on = e.target.dataset.smsOn, cat = e.target.dataset.smsCat;
   if (on !== undefined && smsItems[on]) { smsItems[on].on = e.target.checked; drawSmsPreview(); }
-  if (cat !== undefined && smsItems[cat]) smsItems[cat].cat = e.target.value;
+  if (cat !== undefined && smsItems[cat]) {
+    // 같은 가맹점이 여러 건이면 함께 바꾼다
+    const m = smsItems[cat].merchant;
+    smsItems.forEach((it, i) => { if (it.merchant === m) { it.cat = e.target.value; const s = sheet.querySelector(`[data-sms-cat="${i}"]`); if (s) s.value = e.target.value; } });
+  }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.classList.contains('show')) closeSheet(); });
 
@@ -1262,11 +1288,22 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
+/* 분류 규칙이 늘어났을 때, 문자로 들어와 '기타'로 남은 내역을 한 번 다시 분류 */
+const RULES_VER = 2;
+if ((S.rulesVer || 0) < RULES_VER) {
+  S.tx.forEach(t => {
+    if (t.type === 'expense' && t.smsKey && t.cat === '기타') { const c = ruleCat(t.memo); if (c) t.cat = c; }
+  });
+  S.rulesVer = RULES_VER;
+  if (S.tx.length || S.fixed.length) save();
+}
+
 render();
 
 /* 공유하기(안드로이드)·링크로 넘어온 문자 */
 const params = new URLSearchParams(location.search);
 const shared = [params.get('title'), params.get('text'), params.get('sms')].filter(Boolean).join('\n').trim();
+if (params.has('v') && !shared) history.replaceState(null, '', location.pathname);
 if (shared) {
   history.replaceState(null, '', location.pathname);
   setTimeout(() => openSms(shared), 60);
